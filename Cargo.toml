@@ -7,7 +7,14 @@ edition = "2021"
 name = "sidekiq-bench"
 path = "src/main.rs"
 
+[features]
+pq-tls = ["bench_tls/aws-lc"]
+
+[patch.crates-io]
+tokio-rustls = { path = "tls-transport" }
+
 [dependencies]
+bench_tls = { package = "tokio-rustls", path = "tls-transport" }
 # Sidekiq worker + processor — our fork with processes-set cleanup on shutdown
 # https://github.com/redis-performance/sidekiq-rs (branch: fix/process-deregister-on-shutdown)
 rusty-sidekiq = { path = "sidekiq-rs" }

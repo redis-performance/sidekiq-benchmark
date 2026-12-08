@@ -82,6 +82,8 @@ pub fn print_summary(results: &[TrialResult]) {
 
 #[derive(Serialize)]
 struct JsonOutput<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tls: Option<serde_json::Value>,
     tag: &'a str,
     timestamp: String,
     config: JsonConfig<'a>,
@@ -124,6 +126,7 @@ pub fn write_json(
 ) -> Result<()> {
     let timestamp: DateTime<Utc> = Utc::now();
     let out = JsonOutput {
+        tls: bench_tls::snapshot(),
         tag,
         timestamp: timestamp.to_rfc3339(),
         config: JsonConfig {
