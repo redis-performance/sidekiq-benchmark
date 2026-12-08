@@ -1,0 +1,33 @@
+name: Classical and hybrid TLS queue tests
+on: [pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  tls-groups:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install release toolchain
+        run: sudo apt-get update && sudo apt-get install -y musl-tools cmake
+      - name: Check that the default ring build rejects a hybrid-only offer
+        run: |
+          cargo build --locked
+          if target/debug/sidekiq-bench --url rediss://127.0.0.1:1 --tls-groups X25519MLKEM768 2>error.log; then exit 1; fi
+          grep -F 'unavailable in ring build' error.log
+      - name: Test matched and incompatible groups with verified Redis endpoints
+        run: |
+          cargo build --release --locked --features pq-tls --target ${{ matrix.target }}
+          bash tests/tls_fixture.sh target/${{ matrix.target }}/release/sidekiq-bench

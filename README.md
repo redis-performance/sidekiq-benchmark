@@ -312,3 +312,24 @@ docker run --rm sidekiq-bench --url redis://host:6379/0 --workers 10 --jobs 5000
 ## License
 
 Apache-2.0
+
+## Classical and hybrid TLS handshake measurements
+
+Release and Docker builds include both ring and AWS-LC. Ordinary TLS continues to use ring. With an explicit group the binary uses AWS-LC for both sides of the comparison. Use `--tls-provider ring` or `--tls-provider aws-lc` to select a provider explicitly. Build the same configuration locally with `cargo build --release --locked --features pq-tls`. A default Cargo build contains only ring and rejects the hybrid group. Every TLS run automatically records handshake statistics.
+
+For two matched runs against **an existing TLS endpoint** that supports both groups, choose a disposable queue/database and set the trusted CA and TLS URL. These commands enqueue and consume real jobs. Keep the queue size, worker count, host, verified certificate and server configuration fixed.
+
+```sh
+export REDIS_URL=rediss://redis.example.com:6380/13
+ca=/path/to/redis-ca.pem
+for group in X25519 X25519MLKEM768; do
+    ./target/release/sidekiq-bench --url "$REDIS_URL" --tls-ca "$ca" --tls-groups "$group" \
+        --queue tls-benchmark --workers 4 --jobs 10000 --output "run-$group.json"
+done
+```
+
+A single group forces TLS 1.3 and `TLS_AES_128_GCM_SHA256`. For controlled mismatch tests, restrict the endpoint to one group and request the other. The process verifies the hostname and certificate chain when a private CA is supplied. Queue job counts and task latencies keep their existing meanings.
+
+The summary reports successful, resumed and failed physical handshakes, sample counts, raw maxima and HDR percentiles in microseconds. The timer starts after TCP connection and stops when the TLS handshake completes, before Redis authentication and queue setup. Successful handshakes supply the latency samples. Replacements opened by pools and queue libraries go through the same timer. The transport lacks logical worker/connection identity, so the JSON marks reconnect classification unavailable.
+
+The TLS summary follows `--latency-percentiles` for percentile columns. To request other TLS percentiles use, for example, `--tls-percentiles 50,99,99.9,99.99`. A p99.9 value needs at least 1,000 successful handshakes. Under-sampled values print as `N/A` and appear as `null` in JSON. The observation threshold indicates empirical tail resolution. It does not imply statistical confidence. `tls.handshakes` covers the process and `tls.seconds` keeps sparse one-second samples from the most recent 60 seconds with respect to the last handshake outcome. `tls.omitted_outcomes` counts earlier samples and failures that have fallen outside that window. The first successful handshake supplies the observed protocol, cipher suite and group. Compare those fields with the requested group and record the server version, certificate algorithm, topology and CPU alongside the JSON.

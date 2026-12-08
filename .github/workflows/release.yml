@@ -43,10 +43,10 @@ jobs:
       # rustls pulls in `ring`, which compiles C and assembly, so the musl target needs a musl
       # C toolchain even though the rest of the tree is pure Rust.
       - name: Install musl toolchain
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools cmake
 
       - name: Build release binary
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --features pq-tls --target ${{ matrix.target }}
 
       # A successful build says nothing about where the artifact can RUN. The previous -gnu
       # releases were built on ubuntu-24.04 and silently required GLIBC_2.39, so they could not

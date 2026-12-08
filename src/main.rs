@@ -25,6 +25,8 @@ use tokio::sync::{mpsc, watch};
     about = "Sidekiq protocol load benchmark — measures job throughput and latency against any Redis endpoint"
 )]
 struct Cli {
+    #[command(flatten)]
+    handshake: bench_tls::Options,
     /// Redis URL (takes precedence over --host/--port).
     /// Defaults to db 13 — the same safety default as Ruby's bin/sidekiqload — to avoid
     /// colliding with application data and to make --allow-flushdb safe by default.
@@ -646,23 +648,18 @@ fn validate_cli(cli: &Cli) -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // redis-rs's rustls integration (tls-rustls / tokio-rustls-comp) pulls in rustls with
-    // no crypto backend enabled — neither "ring" nor "aws-lc-rs" — so without this call,
-    // any TLS connection attempt (verifying or --insecure) panics at handshake setup with
-    // "Could not automatically determine the process-level CryptoProvider from Rustls
-    // crate features." Must run once, before the first Redis connection is opened.
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .expect(
-            "installing the process-default rustls CryptoProvider should only fail if \
-                 one was already installed, which cannot happen this early in main()",
-        );
-
     let cli = Cli::parse();
 
     validate_cli(&cli)?;
 
     let url = build_redis_url(&cli)?;
+    let parsed = url::Url::parse(&url)?;
+    let tls_summary = bench_tls::initialize(
+        &cli.handshake,
+        parsed.scheme() == "rediss",
+        parsed.fragment() == Some("insecure"),
+        &cli.latency_percentiles,
+    )?;
     let display_url = redact_url(&url);
 
     // Warn loudly that certificate verification is off — this is the whole point of
@@ -816,9 +813,11 @@ async fn main() -> Result<()> {
 
     if any_timeout {
         eprintln!("warning: one or more trials timed out — results are incomplete");
+        drop(tls_summary);
         std::process::exit(1);
     }
 
+    tls_summary.finish()?;
     Ok(())
 }
 
@@ -1016,6 +1015,7 @@ mod tests {
         // url::Url::password() returns the raw percent-encoded form; host_str() must still
         // be 127.0.0.1 (proving '@' wasn't treated as a userinfo/host separator).
         let cli = Cli {
+            handshake: Default::default(),
             url: "redis://127.0.0.1:6379/0".into(),
             host: None,
             port: None,
@@ -1049,6 +1049,7 @@ mod tests {
     #[test]
     fn build_redis_url_upgrades_scheme_with_tls() {
         let cli = Cli {
+            handshake: Default::default(),
             url: "redis://127.0.0.1:6379/0".into(),
             host: None,
             port: None,
@@ -1169,6 +1170,7 @@ mod tests {
     #[test]
     fn build_redis_url_host_port_override() {
         let cli = Cli {
+            handshake: Default::default(),
             url: "redis://127.0.0.1:6379/0".into(),
             host: Some("10.0.0.1".into()),
             port: Some(6380),
@@ -1246,6 +1248,7 @@ mod tests {
         // since db 13 does not exist on Redis Cluster or most managed Redis, `--db 0` was both
         // the documented workaround and a no-op. Invisible without attaching MONITOR, hence this.
         let cli = Cli {
+            handshake: Default::default(),
             url: "redis://127.0.0.1:6379/13".into(),
             host: None,
             port: None,
@@ -1272,6 +1275,7 @@ mod tests {
     #[test]
     fn omitted_db_keeps_the_url_db() {
         let cli = Cli {
+            handshake: Default::default(),
             url: "redis://127.0.0.1:6379/7".into(),
             host: None,
             port: None,
@@ -1298,6 +1302,7 @@ mod tests {
     #[test]
     fn omitted_db_and_pathless_url_falls_back_to_13() {
         let cli = Cli {
+            handshake: Default::default(),
             url: "redis://127.0.0.1:6379".into(),
             host: None,
             port: None,
